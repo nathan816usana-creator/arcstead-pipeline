@@ -226,6 +226,8 @@
 
   /* SVG node styles */
   .node { cursor: pointer; }
+  .node:focus { outline: none; }
+  .node:focus-visible { outline: 3px solid #C9A84C; outline-offset: 3px; }
   .node:hover rect, .node:hover polygon { opacity: 0.88; }
   .node-label { font-family: Arial, sans-serif; font-size: 11.5px; font-weight: bold; fill: #fff; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
   .node-sub { font-family: Arial, sans-serif; font-size: 9.5px; fill: rgba(255,255,255,0.80); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
@@ -452,12 +454,12 @@
 <div class="section">
   <div class="section-label">Acquisitions Process</div>
   <h2 class="section-title">9-Stage Acquisition Pipeline</h2>
-  <p class="section-body">From BatchData list pull to CEO-approved close. Every automated stage is followed by a human gate. Hover any stage for full details on what happens and who is responsible.</p>
+  <p class="section-body">From BatchData list pull to CEO-approved close. Every automated stage is followed by a human gate. Hover over or tap any stage for full details on what happens and who is responsible.</p>
 
   <div class="pipeline-wrap">
     <div class="pipeline-header">
       <span class="title">Arcstead Acquisition Pipeline — Phase 1 · Georgia</span>
-      <span class="hint">Hover any stage for details</span>
+      <span class="hint">Hover or tap any stage for details</span>
     </div>
     <div class="pipeline-legend">
       <div class="leg"><div class="leg-dot" style="background:#0F3460"></div> Automated — Data &amp; Screening</div>
@@ -469,7 +471,7 @@
     </div>
 
     <div class="pipeline-svg-wrap">
-<svg width="920" height="1080" viewBox="0 0 920 1080" role="img">
+<svg width="920" height="1080" viewBox="0 0 920 1080" role="group">
   <title>Arcstead Group Acquisition Pipeline Flowchart</title>
 
   <defs>
@@ -648,7 +650,7 @@
 </div>
 
 <!-- TOOLTIP -->
-<div class="tooltip" id="tip"></div>
+<div class="tooltip" id="tip" role="tooltip"></div>
 
 <script>
 const tips = {
@@ -667,19 +669,108 @@ const tips = {
 };
 
 const tip = document.getElementById('tip');
+let activeNode = null;  // stage whose details are open
+let pinned = false;     // opened by tap or keyboard, so anchored to the stage, not the cursor
+
+// Keep the pop-up fully inside the visible screen.
+function placeTip(left, top) {
+  const gap = 10;
+  const maxLeft = document.documentElement.clientWidth - tip.offsetWidth - gap;
+  const maxTop = window.innerHeight - tip.offsetHeight - gap;
+  tip.style.left = Math.max(gap, Math.min(left, maxLeft)) + 'px';
+  tip.style.top  = Math.max(gap, Math.min(top, maxTop)) + 'px';
+}
+
+function placeAtCursor(e) {
+  const flip = e.clientX + 18 + tip.offsetWidth > document.documentElement.clientWidth - 10;
+  placeTip(flip ? e.clientX - 18 - tip.offsetWidth : e.clientX + 18, e.clientY - 14);
+}
+
+function placeAtNode(el) {
+  const box = el.getBoundingClientRect();
+  const below = box.bottom + 10;
+  const fits = below + tip.offsetHeight <= window.innerHeight - 10;
+  placeTip(box.left + box.width / 2 - tip.offsetWidth / 2, fits ? below : box.top - tip.offsetHeight - 10);
+}
+
+function showTip(el, pin) {
+  const data = tips[el.getAttribute('data-tip')];
+  if (!data) return;
+  tip.innerHTML = '<strong>' + data.title + '</strong>' + data.body;
+  // Reset first so the size is measured without the old position squeezing it.
+  tip.style.left = '0px';
+  tip.style.top = '0px';
+  activeNode = el;
+  pinned = pin;
+  tip.classList.add('show');
+  if (pin) placeAtNode(el);
+}
+
+function hideTip() {
+  activeNode = null;
+  pinned = false;
+  tip.classList.remove('show');
+}
+
 document.querySelectorAll('.node[data-tip]').forEach(el => {
-  el.addEventListener('mouseenter', () => {
-    const data = tips[el.getAttribute('data-tip')];
-    if (!data) return;
-    tip.innerHTML = '<strong>' + data.title + '</strong>' + data.body;
-    tip.classList.add('show');
+  const data = tips[el.getAttribute('data-tip')];
+  el.setAttribute('tabindex', '0');
+  el.setAttribute('role', 'button');
+  if (data) el.setAttribute('aria-label', data.title + '. ' + data.body);
+
+  // Mouse: follow the cursor.
+  el.addEventListener('pointerenter', e => {
+    if (e.pointerType !== 'mouse') return;
+    showTip(el, false);
+    placeAtCursor(e);
   });
-  el.addEventListener('mousemove', e => {
-    tip.style.left = (e.clientX + 18) + 'px';
-    tip.style.top  = (e.clientY - 14) + 'px';
+  el.addEventListener('pointermove', e => {
+    if (e.pointerType === 'mouse' && activeNode === el && !pinned) placeAtCursor(e);
   });
-  el.addEventListener('mouseleave', () => tip.classList.remove('show'));
+  el.addEventListener('pointerleave', e => {
+    if (e.pointerType === 'mouse' && activeNode === el) hideTip();
+  });
+
+  // Touch: tap to open, tap again to close. A mouse already has hover.
+  let lastPointer = '';
+  el.addEventListener('pointerdown', e => { lastPointer = e.pointerType; });
+  el.addEventListener('click', () => {
+    if (lastPointer === 'mouse') return;
+    if (activeNode === el) hideTip(); else showTip(el, true);
+  });
+
+  // Keyboard: Tab to a stage to open, Enter or Space to toggle.
+  el.addEventListener('focus', () => { if (el.matches(':focus-visible')) showTip(el, true); });
+  el.addEventListener('blur', () => { if (activeNode === el) hideTip(); });
+  el.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    if (activeNode === el) hideTip(); else showTip(el, true);
+  });
 });
+
+document.addEventListener('pointerdown', e => {
+  if (pinned && !e.target.closest('.node[data-tip]')) hideTip();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') hideTip(); });
+
+// Stay attached to the stage while scrolling; close once it leaves the screen.
+function followNode() {
+  if (!activeNode || !pinned) return;
+  const box = activeNode.getBoundingClientRect();
+  const offScreen = box.bottom < 0 || box.top > window.innerHeight ||
+    box.right < 0 || box.left > document.documentElement.clientWidth;
+  if (!offScreen) {
+    placeAtNode(activeNode);
+    tip.classList.add('show');
+  } else if (activeNode.matches(':focus-visible')) {
+    tip.classList.remove('show');  // keyboard focus may still be scrolling into view
+  } else {
+    hideTip();
+  }
+}
+window.addEventListener('scroll', followNode, { capture: true, passive: true });
+window.addEventListener('resize', followNode);
 </script>
 </body>
 </html>
